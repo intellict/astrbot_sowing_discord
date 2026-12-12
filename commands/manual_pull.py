@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
@@ -53,6 +54,10 @@ class ManualPullHandler:
         *,
         default_group_settings: Optional[dict[str, Any]] = None,
         air_reader: Optional[AirReader] = None,
+        pick_mode: str = "random",
+        pick_pool_size: int = 200,
+        pick_per_source: int = 12,
+        rng: Optional[random.Random] = None,
     ):
         self.db = db
         self.dedup = dedup
@@ -62,6 +67,35 @@ class ManualPullHandler:
         self.sources = list(sources)
         self.default_group_settings = dict(default_group_settings or {})
         self.air_reader = air_reader
+        self.pick_mode = "score" if str(pick_mode).strip().lower() == "score" else "random"
+        self.pick_pool_size = max(1, int(pick_pool_size))
+        self.pick_per_source = max(1, int(pick_per_source))
+        self._rng = rng or random.Random()
+
+    @staticmethod
+    def _source_key(item: MemeItem) -> str:
+        """Group key so every content source gets an equal say in the random draw."""
+        return (item.hub_id or item.source_type or "unknown").strip()
+
+    def _pick(self, filtered: list[MemeItem]) -> Optional[MemeItem]:
+        """Choose one candidate: uniform random across sources, then random within."""
+        if not filtered:
+            return None
+        if self.pick_mode == "score" or len(filtered) == 1:
+            return filtered[0]
+
+        # 1) 先按来源分组，各来源等权随机挑一个源，避免条目多的源垄断
+        groups: dict[str, list[MemeItem]] = {}
+        for item in filtered:
+            groups.setdefault(self._source_key(item), []).append(item)
+        pool = filtered if len(groups) == 1 else groups[self._rng.choice(list(groups))]
+        if len(pool) == 1:
+            return pool[0]
+
+        # 2) 源内按 score 做平滑加权随机（score 高的略占优，但每条都有机会）
+        weights = [max(0.0, float(getattr(item, "score", 0.0) or 0.0)) + 1.0 for item in pool]
+        picked = self._rng.choices(pool, weights=weights, k=1)
+        return picked[0] if picked else None
 
     def _select_candidate(
         self,
@@ -72,9 +106,18 @@ class ManualPullHandler:
         max_nsfw = int(settings.get("max_nsfw", 1))
         blocked_tags = settings.get("blocked_tags") or []
 
-        candidates = self.db.get_unsent_candidates(
-            group_umo, max_nsfw=max_nsfw, limit=80
-        )
+        if self.pick_mode == "random":
+            # 随机模式：候选窗口内打散，并限制单源占比，保证多源都能进入抽签池
+            candidates = self.db.get_unsent_candidates(
+                group_umo,
+                max_nsfw=max_nsfw,
+                limit=self.pick_pool_size,
+                per_source_limit=self.pick_per_source,
+            )
+        else:
+            candidates = self.db.get_unsent_candidates(
+                group_umo, max_nsfw=max_nsfw, limit=80
+            )
         candidates = self.dedup.filter_unsent_for_group(group_umo, candidates)
         filtered = self.meme_filter.filter_items(
             candidates,
@@ -82,7 +125,7 @@ class ManualPullHandler:
             blocked_tags=blocked_tags,
             required_tag=tag,
         )
-        return filtered[0] if filtered else None
+        return self._pick(filtered)
 
     async def _replenish(
         self, settings: dict[str, Any], tag: Optional[str] = None
