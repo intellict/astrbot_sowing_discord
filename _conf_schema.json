@@ -144,6 +144,24 @@
     "hint": "Hub / RSS 定期增量同步间隔，默认 300 秒",
     "default": 300
   },
+  "pick_mode": {
+    "description": "搬史选材策略",
+    "type": "string",
+    "hint": "random = 多源随机搬运（默认，各内容源等权抽签）；score = 旧行为，永远优先搬分数最高/最新同步的那条",
+    "default": "random"
+  },
+  "pick_pool_size": {
+    "description": "随机抽签候选池大小",
+    "type": "int",
+    "hint": "每次搬史先从史库取这么多未发条目进候选池，池越大越随机；默认 200",
+    "default": 200
+  },
+  "pick_per_source": {
+    "description": "单个内容源进入候选池的条目上限",
+    "type": "int",
+    "hint": "防止条目特别多的源挤占候选池，保证每个 RSS/Hub 源都有机会被抽到；默认 12",
+    "default": 12
+  },
   "feedback_flush_interval_sec": {
     "description": "匿名反馈批量上报间隔 (秒)",
     "type": "int",
