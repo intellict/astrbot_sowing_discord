@@ -267,18 +267,26 @@ class SowingDB:
         limit: int = 50,
         source_id: Optional[str] = None,
         now: Optional[int] = None,
+        *,
+        ordered_randomly: bool = False,
+        per_source_limit: Optional[int] = None,
     ) -> list[MemeItem]:
-        """Fetch cached items not yet sent to group_umo (by uid or content_hash)."""
+        """Fetch cached items not yet sent to group_umo (by uid or content_hash).
+
+        Default ordering is deterministic (score DESC, fetched_at DESC) so the same
+        top item is returned on every call. Pass ``ordered_randomly=True`` to sample
+        uniformly instead, and ``per_source_limit`` to cap how many rows each content
+        source may contribute to the candidate window (prevents one high-volume source
+        from crowding every other source out of an over-limited window).
+        """
         ts = int(now if now is not None else time.time())
         params: list[Any] = [group_umo, group_umo, max_nsfw, ts]
         source_clause = ""
         if source_id:
             source_clause = "AND ic.source_id = ?"
             params.append(source_id)
-        params.append(limit)
-        sql = f"""
-            SELECT ic.payload_json
-            FROM items_cache ic
+
+        where_sql = f"""
             WHERE NOT EXISTS (
                 SELECT 1 FROM group_sent gs
                 WHERE gs.group_umo = ? AND gs.item_uid = ic.uid
@@ -292,9 +300,35 @@ class SowingDB:
             AND ic.nsfw_level <= ?
             AND (ic.expires_at = 0 OR ic.expires_at > ?)
             {source_clause}
-            ORDER BY ic.score DESC, ic.fetched_at DESC
-            LIMIT ?
         """
+
+        if per_source_limit is not None:
+            per_source = max(1, int(per_source_limit))
+            params.extend([per_source, limit])
+            sql = f"""
+                SELECT payload_json FROM (
+                    SELECT ic.payload_json AS payload_json,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY ic.source_id ORDER BY RANDOM()
+                           ) AS rn
+                    FROM items_cache ic
+                    {where_sql}
+                ) ranked
+                WHERE rn <= ?
+                ORDER BY RANDOM()
+                LIMIT ?
+            """
+        else:
+            order_sql = "ORDER BY RANDOM()" if ordered_randomly else "ORDER BY ic.score DESC, ic.fetched_at DESC"
+            params.append(limit)
+            sql = f"""
+                SELECT ic.payload_json
+                FROM items_cache ic
+                {where_sql}
+                {order_sql}
+                LIMIT ?
+            """
+
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [MemeItem.from_json(r["payload_json"]) for r in rows]
