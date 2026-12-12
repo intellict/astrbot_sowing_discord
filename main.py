@@ -329,6 +329,9 @@ class SowingDiscordPlugin(Star):
             sources=self.sources,
             default_group_settings=self.default_group_settings,
             air_reader=self.air_reader,
+            pick_mode=str(self.config.get("pick_mode", "random") or "random"),
+            pick_pool_size=int(self.config.get("pick_pool_size", 200)),
+            pick_per_source=int(self.config.get("pick_per_source", 12)),
         )
         primary_hub = self._get_submit_hub()
         allowed_local_dirs = [
