@@ -59,6 +59,18 @@ def _local_name(tag: str) -> str:
     return tag.lower()
 
 
+_MEDIA_NS_HINT = "search.yahoo.com/mrss"
+
+
+def _is_media_tag(tag: str) -> bool:
+    """True for Media RSS elements (media:content / media:description / ...).
+
+    Their local names collide with core RSS names, so they must be handled
+    separately instead of falling through the normal title/content branches.
+    """
+    return _MEDIA_NS_HINT in str(tag).lower()
+
+
 def _extract_images_from_html(raw_html: str) -> list[str]:
     if not raw_html:
         return []
@@ -123,10 +135,24 @@ def parse_feed_xml(
             content_html = ""
             tags = list(base_tags)
             media_urls: list[tuple[str, str]] = []
+            media_text = ""
 
             for child in entry:
                 lname = _local_name(child.tag)
                 text = (child.text or "").strip()
+
+                # Media RSS (media:content / media:thumbnail / media:description):
+                # handled first so their local names can't clobber title / content:encoded.
+                if _is_media_tag(child.tag):
+                    if lname in ("content", "thumbnail"):
+                        url = (child.attrib.get("url") or "").strip()
+                        mtype = (child.attrib.get("type") or "").strip()
+                        if is_public_http_url_literal(url):
+                            media_urls.append((url, mtype))
+                    elif lname == "description" and text and not media_text:
+                        media_text = text
+                    continue
+
                 if lname == "title":
                     title = html.unescape(text)
                 elif lname == "link":
@@ -149,13 +175,8 @@ def parse_feed_xml(
                         mtype.startswith("image/") or url.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp"))
                     ):
                         media_urls.append((url, mtype))
-                elif lname in ("content", "thumbnail") and "media" in child.tag.lower():
-                    url = (child.attrib.get("url") or "").strip()
-                    mtype = (child.attrib.get("type") or "").strip()
-                    if is_public_http_url_literal(url):
-                        media_urls.append((url, mtype))
 
-            html_body = content_html or desc_html
+            html_body = content_html or desc_html or media_text
             for img_url in _extract_images_from_html(html_body):
                 if all(existing != img_url for existing, _ in media_urls):
                     media_urls.append((img_url, ""))
@@ -212,10 +233,22 @@ def parse_feed_xml(
             summary_html = ""
             tags = list(base_tags)
             media_urls: list[tuple[str, str]] = []
+            media_text = ""
 
             for child in entry:
                 lname = _local_name(child.tag)
                 text = (child.text or "").strip()
+
+                if _is_media_tag(child.tag):
+                    if lname in ("content", "thumbnail"):
+                        url = (child.attrib.get("url") or "").strip()
+                        mtype = (child.attrib.get("type") or "").strip()
+                        if is_public_http_url_literal(url):
+                            media_urls.append((url, mtype))
+                    elif lname == "description" and text and not media_text:
+                        media_text = text
+                    continue
+
                 if lname == "title":
                     title = html.unescape(text)
                 elif lname == "id":
@@ -239,7 +272,7 @@ def parse_feed_xml(
                     elif rel == "alternate" and href and not link:
                         link = href
 
-            html_body = content_html or summary_html
+            html_body = content_html or summary_html or media_text
             for img_url in _extract_images_from_html(html_body):
                 if all(existing != img_url for existing, _ in media_urls):
                     media_urls.append((img_url, ""))
