@@ -21,3 +21,9 @@ tags:
   - 群聊娱乐
   - 读空气
   - 多平台
+
+views:
+  - name: sources
+    target: plugin_page
+    title: 史库源面板
+    description: 查看每个 RSS/Hub 源的缓存与搬运情况，修改抓取间隔，清空本地缓存

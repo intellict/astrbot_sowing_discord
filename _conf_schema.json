@@ -32,7 +32,7 @@
   "rss_sources": {
     "description": "通用 RSS/Atom/RSSHub 图文源列表",
     "type": "list",
-    "hint": "填写 RSS/Atom 订阅 URL，插件使用纯标准库自动解析图文条目",
+    "hint": "填写 RSS/Atom 订阅 URL；也可填对象 {\"url\":\"https://...\",\"name\":\"我的源\",\"tags\":[\"RSS\"]}。name 只影响面板显示名——源身份由 URL 决定，删改其他源不会错位",
     "default": []
   },
   "local_onebot_groups": {

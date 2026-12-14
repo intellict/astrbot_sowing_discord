@@ -97,11 +97,23 @@
 
 ---
 
+## 📊 源面板（WebUI 插件可视化视图）
+
+AstrBot ≥ 4.24.2 时，插件详情页会多出「史库源面板」：
+
+- 每个 RSS / Hub 源一行：缓存条数、当前群未搬 / 已搬、坏图数、上次抓取时间与失败状态；
+- 顶部可切换统计群聊（「未搬」是按群计算的），并直接修改后台抓取间隔（60~86400 秒，保存后下一轮生效，无需重启）；
+- 「清空」只删本地缓存（内容 + 已搬记录 + 已下载图片），**不动源站，也不重置抓取进度**；
+- 「图片 404」不再让整条白抽：会先改发纯文字版；彻底发不出去才标记为坏条目并永久跳过，可一键解除。
+
+---
+
 ## ⚙️ 核心配置说明（AstrBot WebUI 可视化配置）
 
 - `official_hub_enabled` / `official_hub_url`：启用官方公益 Hub（默认 `true` / `https://banshi-api.ankaanka.org`）
 - `extra_hubs`：额外订阅的社区自建联邦 Hub 列表
-- `rss_sources`：通用 RSS / Atom / RSSHub 图文源列表
+- `rss_sources`：通用 RSS / Atom / RSSHub 图文源列表。支持字符串 URL，或对象 `{"url": "...", "name": "我的源", "tags": ["RSS"]}`；`name` 只影响面板显示名（源身份由 URL 决定，删除/重排其它源不会错位）
+- `pick_mode` / `pick_pool_size` / `pick_per_source`：搬史选材策略。`random`（默认）多源随机搬运、各源等权抽签；`score` 为旧行为（永远优先分数最高/最新同步的条目）。后两项控制随机候选池大小与单源入池上限，默认 `200` / `12`
 - `local_onebot_groups` / `local_emoji_threshold`：可选本地事件驱动源群及贴表情阈值（默认 `3`）
 - `target_groups`：目标搬史群列表（支持 `unified_msg_origin` 或纯群号）
 - `default_max_nsfw`：内容分级上限（`0` 全年龄安全 / `1` 轻度敏感 [默认] / `2` 高能预警）

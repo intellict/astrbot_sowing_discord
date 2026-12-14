@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+import hashlib
 import json
 import math
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 try:
     from .astrbot_compat import (
@@ -51,7 +53,7 @@ try:
     from .sinks.astrbot_sink import AstrBotSink
     from .sinks.media_cache import MediaCache
     from .sources.base import BaseSource
-    from .sources.hub_source import HubSource
+    from .sources.hub_source import HubSource, extract_media_urls_from_item
     from .sources.local_onebot_source import LocalOneBotSource
     from .sources.rss_source import RssSource
     from .storage.db import SowingDB
@@ -96,7 +98,7 @@ except ImportError:
     from sinks.astrbot_sink import AstrBotSink
     from sinks.media_cache import MediaCache
     from sources.base import BaseSource
-    from sources.hub_source import HubSource
+    from sources.hub_source import HubSource, extract_media_urls_from_item
     from sources.local_onebot_source import LocalOneBotSource
     from sources.rss_source import RssSource
     from storage.db import SowingDB
@@ -254,6 +256,9 @@ class SowingDiscordPlugin(Star):
             PLUGIN_NAME, explicit_data_dir=data_dir
         )
 
+        # 0. 保留原始 AstrBotConfig 句柄，供 WebUI 面板写回配置使用
+        self._config_obj: Any = config
+
         # 1. Detect & migrate legacy v1 config if present (either in-memory or pre-migrated on disk)
         raw_cfg = dict(config or {})
         pre_report = consume_cached_migration_report(config, PLUGIN_NAME)
@@ -294,6 +299,7 @@ class SowingDiscordPlugin(Star):
         self.sources: list[BaseSource] = []
         self.hub_sources: dict[str, HubSource] = {}
         self.local_onebot_source: Optional[LocalOneBotSource] = None
+        self.rss_labels: dict[str, str] = {}
         self._init_sources()
 
         # 5. Pipeline, Sink, Ambient AirReader, Feedback
@@ -366,7 +372,11 @@ class SowingDiscordPlugin(Star):
 
         # 7. Background asyncio tasks (started in __init__ if a loop is active, or in initialize())
         self._should_start_bg_tasks = bool(start_background_tasks)
+        self._sync_wake = asyncio.Event()
         self._bg_tasks: list[asyncio.Task[Any]] = []
+
+        # 8. WebUI 插件面板接口（AstrBot >= 4.24.2 才支持，旧版自动跳过）
+        self._register_web_api()
         if self._should_start_bg_tasks:
             self._maybe_start_background_tasks()
 
@@ -428,25 +438,33 @@ class SowingDiscordPlugin(Star):
             self.sources.append(hub)
             self.hub_sources[hub.hub_id] = hub
 
-        for idx, raw_rss in enumerate(self.config.get("rss_sources") or [], start=1):
+        seen_rss: set[str] = set()
+        for raw_rss in self.config.get("rss_sources") or []:
             if isinstance(raw_rss, dict):
                 url = str(raw_rss.get("url", "")).strip()
-                sid = str(raw_rss.get("id") or f"rss:{idx}")
+                label = str(raw_rss.get("name") or raw_rss.get("id") or "").strip()
                 tags = list(raw_rss.get("tags") or ["RSS"])
             else:
                 url = str(raw_rss or "").strip()
-                sid = f"rss:{idx}"
+                label = ""
                 tags = ["RSS"]
-            if url:
-                self.sources.append(
-                    RssSource(
-                        source_id=sid,
-                        feed_url=url,
-                        db=self.db,
-                        default_tags=tags,
-                        trusted_origins=self.trusted_origins,
-                    )
+            if not url:
+                continue
+            # 源身份由 URL 推导（不再用「第几个」），删掉别的源也不会错位
+            sid = self._rss_source_id(url)
+            if sid in seen_rss:
+                continue
+            seen_rss.add(sid)
+            self.rss_labels[sid] = label or self._default_rss_label(url)
+            self.sources.append(
+                RssSource(
+                    source_id=sid,
+                    feed_url=url,
+                    db=self.db,
+                    default_tags=tags,
+                    trusted_origins=self.trusted_origins,
                 )
+            )
 
         local_groups = [str(g).strip() for g in (self.config.get("local_onebot_groups") or []) if str(g).strip()]
         if local_groups:
@@ -456,6 +474,51 @@ class SowingDiscordPlugin(Star):
                 emoji_threshold=int(self.config.get("local_emoji_threshold", 3)),
             )
             self.sources.append(self.local_onebot_source)
+
+    @staticmethod
+    def _rss_source_id(url: str) -> str:
+        """Stable per-feed id derived from the URL, so reordering config never shuffles data."""
+        return "rss:" + hashlib.sha1(url.strip().lower().encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _default_rss_label(url: str) -> str:
+        """Human-friendly fallback label: host + path, e.g. rsshub.app/telegram/xxx."""
+        try:
+            parts = urlsplit(url)
+        except Exception:
+            return url
+        label = f"{parts.netloc}{parts.path}".rstrip("/") or url
+        return label if len(label) <= 48 else label[:45] + "..."
+
+    def _source_label(self, source_id: str) -> str:
+        if source_id in self.rss_labels:
+            return self.rss_labels[source_id]
+        if source_id.startswith("hub:"):
+            return source_id.removeprefix("hub:")
+        if source_id.startswith("local:"):
+            return "本地事件源"
+        return source_id
+
+    def sync_interval_sec(self) -> int:
+        """Current background sync interval (panel editable, clamped to a sane floor)."""
+        try:
+            raw = int(self.config.get("sync_interval_sec", 300))
+        except (TypeError, ValueError):
+            raw = 300
+        return max(60, raw)
+
+    def set_sync_interval(self, seconds: int) -> bool:
+        """Persist a new sync interval into the plugin config and wake the sync loop."""
+        seconds = max(60, min(86400, int(seconds)))
+        cfg = dict(self.config)
+        cfg["sync_interval_sec"] = seconds
+        ok = save_plugin_config(self._config_obj, cfg)
+        self.config = cfg
+        try:
+            self._sync_wake.set()
+        except Exception:
+            pass
+        return bool(ok)
 
     def _get_submit_hub(self) -> Optional[HubSource]:
         target_id = str(self.config.get("submit_hub_id", "official-main") or "official-main")
@@ -517,7 +580,6 @@ class SowingDiscordPlugin(Star):
         return delivered_groups
 
     async def _sync_loop(self) -> None:
-        interval = max(30, int(self.config.get("sync_interval_sec", 300)))
         while True:
             try:
                 await self.sync_all_sources()
@@ -525,7 +587,13 @@ class SowingDiscordPlugin(Star):
                 raise
             except Exception as exc:
                 astr_logger.warning("Background sync error: %s", exc)
-            await asyncio.sleep(interval)
+            # 间隔每轮重读：面板改完立刻生效，无需重启
+            try:
+                await asyncio.wait_for(self._sync_wake.wait(), timeout=self.sync_interval_sec())
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                self._sync_wake.clear()
 
     async def _ambient_loop(self) -> None:
         interval = max(15, int(self.config.get("ambient_check_interval_sec", 60)))
@@ -720,6 +788,167 @@ class SowingDiscordPlugin(Star):
                         is_add=is_add,
                         hub_sources=self.hub_sources,
                     )
+
+    # ------------------------------------------------------------------
+    # WebUI 面板（插件可视化视图，AstrBot >= 4.24.2 支持，旧版自动跳过）
+    # ------------------------------------------------------------------
+    def _register_web_api(self) -> None:
+        register = getattr(self.context, "register_web_api", None)
+        if not callable(register):
+            return
+        routes = (
+            ("/stats", self._web_stats, ["GET"]),
+            ("/settings/interval", self._web_set_interval, ["POST"]),
+            ("/sources/purge", self._web_purge_source, ["POST"]),
+            ("/bad/clear", self._web_clear_bad, ["POST"]),
+        )
+        for path, handler, methods in routes:
+            try:
+                register(f"/{PLUGIN_NAME}{path}", handler, methods, f"sowing-discord {path}")
+            except Exception as exc:  # pragma: no cover - host dependent
+                astr_logger.warning("register_web_api %s failed: %s", path, exc)
+
+    @staticmethod
+    def _web_request() -> Any:
+        try:
+            from astrbot.api.web import request  # type: ignore
+        except Exception:
+            return None
+        return request
+
+    async def _web_body(self) -> dict[str, Any]:
+        req = self._web_request()
+        if req is None:
+            return {}
+        try:
+            data = await req.json(default={})
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _web_query(self, key: str) -> str:
+        req = self._web_request()
+        if req is None:
+            return ""
+        try:
+            return str(req.query.get(key, "") or "")
+        except Exception:
+            return ""
+
+    async def _web_stats(self) -> dict[str, Any]:
+        return {"data": self.panel_snapshot(self._web_query("group"))}
+
+    async def _web_set_interval(self) -> dict[str, Any]:
+        body = await self._web_body()
+        try:
+            seconds = int(body.get("seconds", 0))
+        except (TypeError, ValueError):
+            seconds = 0
+        if seconds < 60 or seconds > 86400:
+            return {"status": "error", "message": "抓取间隔需在 60 ~ 86400 秒之间"}
+        saved = self.set_sync_interval(seconds)
+        return {"data": {"saved": saved, "interval_sec": self.sync_interval_sec()}}
+
+    async def _web_purge_source(self) -> dict[str, Any]:
+        body = await self._web_body()
+        sid = str(body.get("source_id", "") or "").strip()
+        if not sid:
+            return {"status": "error", "message": "缺少 source_id"}
+        return {"data": await self.purge_source_cache(sid)}
+
+    async def _web_clear_bad(self) -> dict[str, Any]:
+        body = await self._web_body()
+        sid = str(body.get("source_id", "") or "").strip()
+        removed = self.db.clear_bad(sid or None)
+        return {"data": {"removed": removed, "scope": sid or "all"}}
+
+    async def purge_source_cache(self, source_id: str) -> dict[str, Any]:
+        """Drop one source's cached items, sent records and already-downloaded media."""
+        evicted = 0
+        for item in self.db.get_items_by_source(source_id):
+            for url in extract_media_urls_from_item(item):
+                try:
+                    self.media_cache.evict_url(url)
+                    evicted += 1
+                except Exception:
+                    continue
+        res = self.db.purge_source(source_id)
+        res["media_evicted"] = evicted
+        res["source_id"] = source_id
+        return res
+
+    def _panel_groups(self) -> list[dict[str, str]]:
+        umos: list[str] = []
+        for raw in self.config.get("target_groups") or []:
+            raw = str(raw).strip()
+            if not raw:
+                continue
+            try:
+                umos.append(resolve_session_umo(raw, context=self.context))
+            except Exception:
+                umos.append(raw)
+        for row in self.db.list_group_settings():
+            umos.append(str(row.get("group_umo") or ""))
+
+        groups: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for umo in umos:
+            if not umo or umo in seen:
+                continue
+            seen.add(umo)
+            groups.append({"umo": umo, "label": umo.split(":")[-1] or umo})
+        return groups
+
+    def panel_snapshot(self, group_umo: str = "") -> dict[str, Any]:
+        """Read-only data payload rendered by views/sources/index.html."""
+        groups = self._panel_groups()
+        group = group_umo or (groups[0]["umo"] if groups else "")
+        settings = (
+            self.db.get_group_settings(group, defaults=self.default_group_settings)
+            if group
+            else dict(self.default_group_settings)
+        )
+        max_nsfw = int(settings.get("max_nsfw", 1))
+        rows = self.db.get_source_stats(group, max_nsfw=max_nsfw) if group else []
+        by_source = {r["source_id"]: r for r in rows}
+        configured = {src.source_id for src in self.sources}
+
+        sources: list[dict[str, Any]] = []
+        for src in self.sources:
+            stat = by_source.get(src.source_id, {})
+            cursor = self.db.get_source_cursor(src.source_id) or {}
+            sources.append(
+                {
+                    "source_id": src.source_id,
+                    "label": self._source_label(src.source_id),
+                    "type": src.source_type,
+                    "enabled": bool(src.enabled),
+                    "cached": int(stat.get("cached", 0)),
+                    "unsent": int(stat.get("unsent", 0)),
+                    "sent": int(stat.get("sent", 0)),
+                    "bad": int(stat.get("bad", 0)),
+                    "last_sync_at": int(cursor.get("last_sync_at", 0) or 0),
+                    "fail_count": int(cursor.get("fail_count", 0) or 0),
+                    "backoff_until": int(cursor.get("backoff_until", 0) or 0),
+                }
+            )
+        sources.sort(key=lambda s: (s["type"] != "rss", -s["cached"], s["label"]))
+
+        orphans = [r for r in rows if r["source_id"] not in configured]
+        return {
+            "group": group,
+            "groups": groups,
+            "sources": sources,
+            "orphans": sorted(orphans, key=lambda r: -int(r.get("cached", 0)))[:10],
+            "interval_sec": self.sync_interval_sec(),
+            "totals": {
+                "cached": sum(s["cached"] for s in sources),
+                "unsent": sum(s["unsent"] for s in sources),
+                "sent": sum(s["sent"] for s in sources),
+                "bad": sum(s["bad"] for s in sources),
+            },
+            "server_time": int(time.time()),
+        }
 
     async def terminate(self) -> None:
         """Gracefully cancel background loops and release sockets/DB."""
