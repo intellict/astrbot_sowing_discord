@@ -1,0 +1,171 @@
+{
+  "official_hub_enabled": {
+    "description": "启用官方公益 Hub",
+    "type": "bool",
+    "hint": "默认开启，无需 Bot 加入任何公共 QQ 群即可直连官方公益内容库",
+    "default": true
+  },
+  "official_hub_url": {
+    "description": "官方 Hub 地址",
+    "type": "string",
+    "hint": "官方公益 Hub API 根地址（不含 /api/v1 后缀）",
+    "default": "https://banshi-api.ankaanka.org"
+  },
+  "user_token": {
+    "description": "可信投稿人令牌 (X-User-Token)",
+    "type": "string",
+    "hint": "可选。在网站绑定的可信投稿人 Token，用于 /投稿 高优审核通道",
+    "default": ""
+  },
+  "extra_hubs": {
+    "description": "额外联邦 Hub 列表",
+    "type": "list",
+    "hint": "可填多个自定义 Hub URL 或 JSON 字符串（如 {\"id\":\"my-hub\",\"url\":\"https://...\",\"enabled\":true,\"user_token\":\"\"}）",
+    "default": []
+  },
+  "submit_hub_id": {
+    "description": "默认投稿目标 Hub ID",
+    "type": "string",
+    "hint": "/投稿 默认投递的 Hub ID，默认为 official-main",
+    "default": "official-main"
+  },
+  "rss_sources": {
+    "description": "通用 RSS/Atom/RSSHub 图文源列表",
+    "type": "list",
+    "hint": "填写 RSS/Atom 订阅 URL；也可填对象 {\"url\":\"https://...\",\"name\":\"我的源\",\"tags\":[\"RSS\"]}。name 只影响面板显示名——源身份由 URL 决定，删改其他源不会错位",
+    "default": []
+  },
+  "local_onebot_groups": {
+    "description": "本地事件驱动源群列表 (OneBot)",
+    "type": "list",
+    "hint": "可选。仅监听 group_msg_emoji_like 贴表情事件，彻底废除旧版轮询；v1 的 banshi_group_list 将自动迁入此处",
+    "default": []
+  },
+  "local_emoji_threshold": {
+    "description": "本地源群贴表情采集阈值",
+    "type": "int",
+    "hint": "单条消息净贴表情数达到该阈值时触发单次 get_msg 采集入库",
+    "default": 3
+  },
+  "target_groups": {
+    "description": "目标搬史群列表",
+    "type": "list",
+    "hint": "支持 unified_msg_origin 或纯群号；v1 的 banshi_target_list 将自动迁入此处",
+    "default": []
+  },
+  "default_max_nsfw": {
+    "description": "默认群 NSFW 分级上限",
+    "type": "int",
+    "hint": "0=全年龄安全, 1=轻度敏感(默认), 2=高能预警(需群主显式开启)",
+    "options": [0, 1, 2],
+    "default": 1
+  },
+  "default_blocked_tags": {
+    "description": "全局默认屏蔽标签",
+    "type": "list",
+    "hint": "命中这些标签的条目不会自动推送",
+    "default": []
+  },
+  "ambient_enabled": {
+    "description": "全局启用「读空气」自动破冰投放",
+    "type": "bool",
+    "hint": "仅在群聊刚冷场时投放，热聊不打断、死群不刷屏",
+    "default": true
+  },
+  "ambient_check_interval_sec": {
+    "description": "读空气扫描周期 (秒)",
+    "type": "int",
+    "hint": "后台检查各目标群是否进入 LULL_READY 窗口的间隔秒数",
+    "default": 60
+  },
+  "quiet_hours": {
+    "description": "默认免打扰时段",
+    "type": "string",
+    "hint": "24 小时制 HH:MM-HH:MM，支持跨零点，例如 01:00-08:00",
+    "default": "01:00-08:00"
+  },
+  "cooldown_sec": {
+    "description": "默认搬史冷却时间 (秒)",
+    "type": "int",
+    "hint": "同一群两次自动搬史的最小间隔，默认 5400 秒（90 分钟）",
+    "default": 5400
+  },
+  "active_chat_threshold_5m": {
+    "description": "热聊判定阈值 (近 5 分钟人类消息数)",
+    "type": "int",
+    "hint": "近 5 分钟人类消息数 >= 该值时判定为 ACTIVE_CHAT，绝不打断",
+    "default": 6
+  },
+  "lull_min_sec": {
+    "description": "冷场窗口下限 (秒)",
+    "type": "int",
+    "hint": "距最后一条人类消息至少经过该秒数才视为进入冷场，默认 900 秒（15 分钟）",
+    "default": 900
+  },
+  "lull_max_sec": {
+    "description": "冷场窗口上限 (秒)",
+    "type": "int",
+    "hint": "距最后一条人类消息不超过该秒数视为刚冷场窗口，默认 2700 秒（45 分钟）",
+    "default": 2700
+  },
+  "dead_group_sec": {
+    "description": "死群判定时长 (秒)",
+    "type": "int",
+    "hint": "超过该时长无人类发言则判定为 DEAD_GROUP，禁止空投刷屏，默认 86400 秒（24 小时）",
+    "default": 86400
+  },
+  "llm_comment_prob": {
+    "description": "LLM 简短吐槽触发概率",
+    "type": "float",
+    "hint": "0.0 ~ 1.0。复用 AstrBot 已配置 LLM Provider，仅喂 title+summary+tags，5s 超时静默降级",
+    "default": 0.3
+  },
+  "llm_timeout_sec": {
+    "description": "LLM 吐槽超时上限 (秒)",
+    "type": "float",
+    "hint": "硬超时秒数，超时静默降级为无吐槽原样发送",
+    "default": 5.0
+  },
+  "qq_native_forward": {
+    "description": "QQ 端优先尝试原生合并转发聊天记录",
+    "type": "bool",
+    "hint": "仅对 aiocqhttp 平台的 chat_record 生效（支持多层嵌套转发）；若原生转发失败自动无缝回退为 rendered_images 切片图",
+    "default": true
+  },
+  "media_cache_max_mb": {
+    "description": "本地媒体缓存容量上限 (MB)",
+    "type": "int",
+    "hint": "LRU 自动淘汰上限，默认 200MB",
+    "default": 200
+  },
+  "sync_interval_sec": {
+    "description": "内容源后台同步间隔 (秒)",
+    "type": "int",
+    "hint": "Hub / RSS 定期增量同步间隔，默认 300 秒",
+    "default": 300
+  },
+  "pick_mode": {
+    "description": "搬史选材策略",
+    "type": "string",
+    "hint": "random = 多源随机搬运（默认，各内容源等权抽签）；score = 旧行为，永远优先搬分数最高/最新同步的那条",
+    "default": "random"
+  },
+  "pick_pool_size": {
+    "description": "随机抽签候选池大小",
+    "type": "int",
+    "hint": "每次搬史先从史库取这么多未发条目进候选池，池越大越随机；默认 200",
+    "default": 200
+  },
+  "pick_per_source": {
+    "description": "单个内容源进入候选池的条目上限",
+    "type": "int",
+    "hint": "防止条目特别多的源挤占候选池，保证每个 RSS/Hub 源都有机会被抽到；默认 12",
+    "default": 12
+  },
+  "feedback_flush_interval_sec": {
+    "description": "匿名反馈批量上报间隔 (秒)",
+    "type": "int",
+    "hint": "定时批量上报 feedback_outbox 至 Hub（每批 <=50 条），默认 120 秒",
+    "default": 120
+  }
+}

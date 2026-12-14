@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>史库源面板</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --fg: var(--astrbot-color-text, #1f2328);
+        --fg-dim: var(--astrbot-color-text-secondary, #6b7280);
+        --bg: var(--astrbot-color-background, #ffffff);
+        --surface: var(--astrbot-color-surface, #f7f8fa);
+        --border: var(--astrbot-color-border, #e5e7eb);
+        --primary: var(--astrbot-color-primary, #2f6bff);
+        --on-primary: var(--astrbot-color-on-primary, #ffffff);
+        --danger: var(--astrbot-color-error, #d92d20);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 20px 22px 40px;
+        font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        color: var(--fg);
+        background: var(--bg);
+      }
+      h1 { font-size: 17px; margin: 0 0 2px; }
+      .sub { color: var(--fg-dim); font-size: 12.5px; margin-bottom: 16px; }
+      .bar {
+        display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+        margin-bottom: 14px;
+      }
+      select, input[type="number"] {
+        font: inherit; padding: 6px 9px; border-radius: 8px;
+        border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+      }
+      input[type="number"] { width: 110px; }
+      button {
+        font: inherit; padding: 6px 13px; border-radius: 8px; cursor: pointer;
+        border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+        transition: filter .15s ease;
+      }
+      button:hover { filter: brightness(.96); }
+      button.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+      button.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
+      button:disabled { opacity: .5; cursor: not-allowed; }
+      .cards { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 16px; }
+      .card {
+        flex: 1 1 120px; min-width: 120px; padding: 10px 14px;
+        border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+      }
+      .card b { display: block; font-size: 20px; line-height: 1.25; }
+      .card span { color: var(--fg-dim); font-size: 12px; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+      th { color: var(--fg-dim); font-weight: 600; font-size: 12px; white-space: nowrap; }
+      td.num { text-align: right; font-variant-numeric: tabular-nums; }
+      tr:hover td { background: var(--surface); }
+      .tag {
+        display: inline-block; padding: 1px 7px; border-radius: 999px;
+        font-size: 11px; border: 1px solid var(--border); color: var(--fg-dim);
+      }
+      .ok { color: #17914a; }
+      .warn { color: #b54708; }
+      .bad { color: var(--danger); }
+      .name { font-weight: 600; }
+      .sid { color: var(--fg-dim); font-size: 11px; word-break: break-all; }
+      .orphan {
+        margin-top: 14px; padding: 10px 12px; border: 1px dashed var(--border);
+        border-radius: 10px; color: var(--fg-dim); font-size: 12.5px;
+      }
+      .toast {
+        position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+        padding: 9px 16px; border-radius: 999px; background: var(--primary);
+        color: var(--on-primary); font-size: 13px; opacity: 0; pointer-events: none;
+        transition: opacity .2s ease; max-width: 80vw;
+      }
+      .toast.show { opacity: 1; }
+      .toast.err { background: var(--danger); }
+      #empty { padding: 22px; text-align: center; color: var(--fg-dim); display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>史库源面板</h1>
+    <div class="sub" id="sub">只读统计 · 清空只删本地缓存，不动源站</div>
+
+    <div class="bar">
+      <label>统计群聊
+        <select id="group"></select>
+      </label>
+      <label>抓取间隔
+        <input id="interval" type="number" min="60" max="86400" step="30" />
+        <span class="sub">秒</span>
+      </label>
+      <button class="primary" id="saveInterval">保存间隔</button>
+      <button id="refresh">刷新</button>
+      <button class="danger" id="clearBad">解除全部坏标记</button>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>源名字</th>
+          <th>类型</th>
+          <th style="text-align:right">缓存</th>
+          <th style="text-align:right">未搬</th>
+          <th style="text-align:right">已搬</th>
+          <th style="text-align:right">坏图</th>
+          <th>上次抓取</th>
+          <th>状态</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty">还没有任何内容源。先在插件配置里填 RSS 地址吧。</div>
+
+    <div class="orphan" id="orphan" style="display:none"></div>
+    <div class="toast" id="toast"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
